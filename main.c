@@ -13,9 +13,12 @@ static GtkWidget *launcher_box = NULL;    // Store launcher box for width calcul
 static GtkWidget *launcher_window = NULL;  // Store launcher window for closing
 static GList *applications = NULL;
 static GList *filtered_apps = NULL;
+static GList *button_list = NULL;  // List of visible buttons
+static int selected_index = -1;     // Currently selected button index (-1 = none)
 
 // Forward declarations
-static void on_app_button_clicked(GtkButton *button, gpointer user_data);
+static void update_selection(void);
+static void launch_selected_or_input(void);
 
 // Get list of desktop applications
 static GList *get_applications(void) {
@@ -71,28 +74,56 @@ typedef struct {
   int match_score;
 } AppMatch;
 
-// Calculate match score (higher = better match)
-static int calculate_match_score(const char *app_name, const char *search_text) {
+// Tokenized matching like mew - checks if all tokens match
+static gboolean tokens_match(const char *app_name, char **tokens, int token_count) {
+  if (token_count == 0)
+    return TRUE;
+  
+  char *app_lower = g_ascii_strdown(app_name, -1);
+  gboolean all_match = TRUE;
+  
+  for (int i = 0; i < token_count; i++) {
+    char *token_lower = g_ascii_strdown(tokens[i], -1);
+    if (!g_strstr_len(app_lower, -1, token_lower)) {
+      all_match = FALSE;
+      g_free(token_lower);
+      break;
+    }
+    g_free(token_lower);
+  }
+  
+  g_free(app_lower);
+  return all_match;
+}
+
+// Calculate match score (higher = better match) - mew style
+static int calculate_match_score(const char *app_name, const char *search_text, char **tokens, int token_count) {
   if (search_text == NULL || strlen(search_text) == 0)
     return 0;
 
   char *app_lower = g_ascii_strdown(app_name, -1);
   char *search_lower = g_ascii_strdown(search_text, -1);
   int score = 0;
+  size_t textsize = strlen(search_text) + 1;
 
-  // Exact match gets highest score
-  if (g_strcmp0(app_lower, search_lower) == 0) {
+  // Exact match gets highest score (like mew: !fstrncmp(text, item->text, textsize))
+  if (strncmp(app_lower, search_lower, textsize) == 0) {
     score = 1000;
   }
-  // Starts with search text gets high score
-  else if (g_str_has_prefix(app_lower, search_lower)) {
-    score = 500 - strlen(app_name); // Shorter names rank higher
-  }
-  // Contains search text gets lower score
-  else if (g_strstr_len(app_lower, -1, search_lower)) {
-    char *pos = g_strstr_len(app_lower, -1, search_lower);
-    int position = pos - app_lower;
-    score = 100 - position; // Earlier matches rank higher
+  // Prefix match (first token is prefix) - like mew: !fstrncmp(tokv[0], item->text, len)
+  else if (token_count > 0) {
+    char *first_token_lower = g_ascii_strdown(tokens[0], -1);
+    size_t token_len = strlen(tokens[0]);
+    if (strncmp(app_lower, first_token_lower, token_len) == 0) {
+      score = 500 - strlen(app_name); // Shorter names rank higher
+    }
+    // Substring match (contains all tokens)
+    else if (g_strstr_len(app_lower, -1, first_token_lower)) {
+      char *pos = g_strstr_len(app_lower, -1, first_token_lower);
+      int position = pos - app_lower;
+      score = 100 - position; // Earlier matches rank higher
+    }
+    g_free(first_token_lower);
   }
 
   g_free(app_lower);
@@ -100,18 +131,15 @@ static int calculate_match_score(const char *app_name, const char *search_text) 
   return score;
 }
 
-// Compare function for sorting by match score
-static gint compare_app_matches(gconstpointer a, gconstpointer b) {
-  const AppMatch *match_a = (const AppMatch *)a;
-  const AppMatch *match_b = (const AppMatch *)b;
-  return match_b->match_score - match_a->match_score; // Descending order
-}
 
 // Filter applications based on search text
 static void filter_applications(const char *search_text) {
   // Clear existing filtered list
   g_list_free_full(filtered_apps, g_free);
   filtered_apps = NULL;
+  g_list_free(button_list);
+  button_list = NULL;
+  selected_index = -1;
 
   // Clear apps container and free exec strings
   GtkWidget *child;
@@ -122,9 +150,26 @@ static void filter_applications(const char *search_text) {
     gtk_box_remove(GTK_BOX(apps_container), child);
   }
 
-  // Build list of matches with scores
-  GList *matches = NULL;
-  if (search_text == NULL || strlen(search_text) == 0) {
+  // Tokenize search text (like mew)
+  char **tokens = NULL;
+  int token_count = 0;
+  if (search_text && strlen(search_text) > 0) {
+    char *search_copy = g_strdup(search_text);
+    char *token = strtok(search_copy, " ");
+    while (token) {
+      tokens = g_realloc(tokens, (token_count + 1) * sizeof(char*));
+      tokens[token_count++] = g_strdup(token);
+      token = strtok(NULL, " ");
+    }
+    g_free(search_copy);
+  }
+
+  // Build list of matches with scores (mew style: exact, prefix, substring)
+  GList *exact_matches = NULL;
+  GList *prefix_matches = NULL;
+  GList *substring_matches = NULL;
+  
+  if (search_text == NULL || strlen(search_text) == 0 || token_count == 0) {
     // Show all applications with score 0
     for (GList *l = applications; l != NULL; l = l->next) {
       char *app_entry = (char *)l->data;
@@ -136,37 +181,73 @@ static void filter_applications(const char *search_text) {
       AppMatch *match = g_new(AppMatch, 1);
       match->app_entry = g_strdup(l->data);
       match->match_score = 0;
-      matches = g_list_append(matches, match);
+      exact_matches = g_list_append(exact_matches, match);
       
       g_free(app_name);
     }
   } else {
-    // Filter and score by search text
-    char *search_lower = g_ascii_strdown(search_text, -1);
+    // Filter and score by search text (mew style matching)
     for (GList *l = applications; l != NULL; l = l->next) {
       char *app_entry = (char *)l->data;
       char *pipe_pos = strstr(app_entry, "|");
       if (pipe_pos == NULL)
         continue;
       char *app_name = g_strndup(app_entry, pipe_pos - app_entry);
-      char *app_name_lower = g_ascii_strdown(app_name, -1);
       
-      if (g_strstr_len(app_name_lower, -1, search_lower)) {
-        int score = calculate_match_score(app_name, search_text);
-        AppMatch *match = g_new(AppMatch, 1);
-        match->app_entry = g_strdup(l->data);
-        match->match_score = score;
-        matches = g_list_append(matches, match);
+      // Check if all tokens match
+      if (!tokens_match(app_name, tokens, token_count)) {
+        g_free(app_name);
+        continue;
+      }
+      
+      int score = calculate_match_score(app_name, search_text, tokens, token_count);
+      AppMatch *match = g_new(AppMatch, 1);
+      match->app_entry = g_strdup(l->data);
+      match->match_score = score;
+      
+      // Categorize by match type (like mew)
+      if (score >= 1000) {
+        exact_matches = g_list_append(exact_matches, match);
+      } else if (score >= 100) {
+        prefix_matches = g_list_append(prefix_matches, match);
+      } else {
+        substring_matches = g_list_append(substring_matches, match);
       }
       
       g_free(app_name);
-      g_free(app_name_lower);
     }
-    g_free(search_lower);
+  }
+  
+  // Free tokens
+  if (tokens) {
+    for (int i = 0; i < token_count; i++) {
+      g_free(tokens[i]);
+    }
+    g_free(tokens);
+  }
+  
+  // Combine matches in priority order: exact -> prefix -> substring (like mew)
+  GList *matches = exact_matches;
+  if (prefix_matches) {
+    if (matches) {
+      GList *last = g_list_last(matches);
+      last->next = prefix_matches;
+      prefix_matches->prev = last;
+    } else {
+      matches = prefix_matches;
+    }
+  }
+  if (substring_matches) {
+    if (matches) {
+      GList *last = g_list_last(matches);
+      last->next = substring_matches;
+      substring_matches->prev = last;
+    } else {
+      matches = substring_matches;
+    }
   }
 
-  // Sort by match score (best matches first)
-  matches = g_list_sort(matches, compare_app_matches);
+  // Matches are already in priority order: exact -> prefix -> substring
 
   // Get available width for the apps container
   int available_width = -1;
@@ -277,25 +358,21 @@ static void filter_applications(const char *search_text) {
     int needed_width = (current_width > 0 ? LAUNCHER_ELEMENT_GAP : 0) + button_width;
     // Use strict < comparison to ensure we never exceed available width
     if (current_width == 0 || (current_width + needed_width < available_width)) {
-      // Create button for the app (only if it fits)
-      GtkWidget *button = gtk_button_new();
+      // Create label for the app (only if it fits)
       GtkWidget *label = gtk_label_new(app_name);
-      gtk_button_set_child(GTK_BUTTON(button), label);
-      gtk_widget_add_css_class(button, "app-button");
+      gtk_widget_add_css_class(label, "app-item");
 
-      // Store exec command in button data
-      g_object_set_data(G_OBJECT(button), "exec", app_exec);
-
-      // Connect click handler
-      g_signal_connect(button, "clicked", G_CALLBACK(on_app_button_clicked), NULL);
+      // Store exec command in label data
+      g_object_set_data(G_OBJECT(label), "exec", app_exec);
 
       // Add to container
       if (current_width > 0) {
         current_width += LAUNCHER_ELEMENT_GAP;
       }
       current_width += button_width;
-      gtk_box_append(GTK_BOX(apps_container), button);
+      gtk_box_append(GTK_BOX(apps_container), label);
       filtered_apps = g_list_append(filtered_apps, g_strdup(app_entry));
+      button_list = g_list_append(button_list, label);  // Track label for selection
       g_free(app_name);
     } else {
       // Button doesn't fit, stop adding more
@@ -309,20 +386,54 @@ static void filter_applications(const char *search_text) {
   }
 
   g_list_free(matches);
+  
+  // Set initial selection to first button if any exist
+  if (button_list) {
+    selected_index = 0;
+    update_selection();
+  } else {
+    selected_index = -1;
+  }
 }
 
-// Handle entry text change
-static void on_entry_changed(GtkEditable *editable, gpointer user_data) {
-  const char *text = gtk_editable_get_text(editable);
-  filter_applications(text);
+// Update visual selection indicator
+static void update_selection(void) {
+  int index = 0;
+  for (GList *l = button_list; l != NULL; l = l->next, index++) {
+    GtkWidget *item = GTK_WIDGET(l->data);
+    if (index == selected_index) {
+      gtk_widget_add_css_class(item, "app-item-selected");
+    } else {
+      gtk_widget_remove_css_class(item, "app-item-selected");
+    }
+  }
 }
 
-// Handle app button click
-static void on_app_button_clicked(GtkButton *button, gpointer user_data) {
-  char *exec = (char *)g_object_get_data(G_OBJECT(button), "exec");
-  if (exec) {
-    // Execute the application
-    char *command = g_strdup_printf("%s &", exec);
+// Launch selected item or raw input text (like mew)
+static void launch_selected_or_input(void) {
+  const char *input_text = gtk_editable_get_text(GTK_EDITABLE(entry));
+  
+  // If selection exists, launch selected item
+  if (selected_index >= 0 && button_list) {
+    GList *selected_item = g_list_nth(button_list, selected_index);
+    if (selected_item) {
+      GtkWidget *item = GTK_WIDGET(selected_item->data);
+      char *exec = (char *)g_object_get_data(G_OBJECT(item), "exec");
+      if (exec) {
+        char *command = g_strdup_printf("%s &", exec);
+        system(command);
+        g_free(command);
+        if (launcher_window) {
+          gtk_window_close(GTK_WINDOW(launcher_window));
+        }
+        return;
+      }
+    }
+  }
+  
+  // Otherwise, if input text is not empty, try to launch it as a command
+  if (input_text && strlen(input_text) > 0) {
+    char *command = g_strdup_printf("%s &", input_text);
     system(command);
     g_free(command);
     if (launcher_window) {
@@ -331,15 +442,116 @@ static void on_app_button_clicked(GtkButton *button, gpointer user_data) {
   }
 }
 
-// Handle key press events
+// Wrapper for entry activate signal
+static void on_entry_activate(GtkEntry *entry_widget, gpointer user_data) {
+  launch_selected_or_input();
+}
+
+// Handle entry text change
+static void on_entry_changed(GtkEditable *editable, gpointer user_data) {
+  const char *text = gtk_editable_get_text(editable);
+  filter_applications(text);
+}
+
+
+// Handle key press events (mew-style navigation)
 static gboolean on_key_press(GtkEventControllerKey *controller,
                               guint keyval, guint keycode,
                               GdkModifierType state, gpointer user_data) {
-  if (keyval == GDK_KEY_Escape) {
-    gtk_window_close(GTK_WINDOW(user_data));
-    return TRUE;
+  int button_count = g_list_length(button_list);
+  
+  switch (keyval) {
+    case GDK_KEY_Escape:
+      gtk_window_close(GTK_WINDOW(user_data));
+      return TRUE;
+      
+    case GDK_KEY_Left:
+    case GDK_KEY_KP_Left:
+      // Move selection left, or if at start, do nothing
+      if (selected_index > 0) {
+        selected_index--;
+        update_selection();
+        return TRUE;
+      }
+      return FALSE;  // Let entry handle cursor movement
+      
+    case GDK_KEY_Right:
+    case GDK_KEY_KP_Right:
+      // Move selection right
+      if (selected_index >= 0 && selected_index < button_count - 1) {
+        selected_index++;
+        update_selection();
+        return TRUE;
+      }
+      return FALSE;  // Let entry handle cursor movement
+      
+    case GDK_KEY_Up:
+    case GDK_KEY_KP_Up:
+      // Move to previous item (same as left for horizontal layout)
+      if (selected_index > 0) {
+        selected_index--;
+        update_selection();
+        return TRUE;
+      }
+      return FALSE;
+      
+    case GDK_KEY_Down:
+    case GDK_KEY_KP_Down:
+      // Move to next item (same as right for horizontal layout)
+      if (selected_index >= 0 && selected_index < button_count - 1) {
+        selected_index++;
+        update_selection();
+        return TRUE;
+      }
+      return FALSE;
+      
+    case GDK_KEY_Home:
+    case GDK_KEY_KP_Home:
+      // Jump to first item
+      if (button_count > 0) {
+        selected_index = 0;
+        update_selection();
+        return TRUE;
+      }
+      return FALSE;
+      
+    case GDK_KEY_End:
+    case GDK_KEY_KP_End:
+      // Jump to last item
+      if (button_count > 0) {
+        selected_index = button_count - 1;
+        update_selection();
+        return TRUE;
+      }
+      return FALSE;
+      
+    case GDK_KEY_Tab:
+      // Auto-complete: fill input with selected item text (like mew)
+      if (selected_index >= 0 && button_list) {
+        GList *selected_item = g_list_nth(button_list, selected_index);
+        if (selected_item) {
+          GtkWidget *label = GTK_WIDGET(selected_item->data);
+          if (GTK_IS_LABEL(label)) {
+            const char *text = gtk_label_get_text(GTK_LABEL(label));
+            gtk_editable_set_text(GTK_EDITABLE(entry), text);
+            // Move cursor to end
+            gtk_editable_set_position(GTK_EDITABLE(entry), -1);
+            // Trigger filtering with new text
+            filter_applications(text);
+            return TRUE;
+          }
+        }
+      }
+      return FALSE;
+      
+    case GDK_KEY_Return:
+    case GDK_KEY_KP_Enter:
+      // Let entry's activate signal handle this - don't intercept
+      return FALSE;
+      
+    default:
+      return FALSE;
   }
-  return FALSE;
 }
 
 static void create_launcher(GtkApplication *app) {
@@ -436,15 +648,14 @@ static void create_launcher(GtkApplication *app) {
       "  overflow: hidden;"
       "  align-items: center;"
       "}"
-      ".app-button {"
-      "  background-color: rgba(%u, %u, %u, 0.3);"
+      ".app-item {"
       "  padding: 0px;"
       "}"
-      ".app-button:hover {"
-      "  background-color: rgba(%u, %u, %u, 0.5);"
-      "}"
-      ".app-button:active {"
-      "  background-color: rgba(%u, %u, %u, 0.7);"
+      ".app-item-selected {"
+      "  background-color: rgba(%u, %u, %u, 0.8);"
+      "  border: 1px solid rgba(%u, %u, %u, %.2f);"
+      "  border-radius: 3px;"
+      "  padding: 2px 4px;"
       "}",
       bg_r, bg_g, bg_b, LAUNCHER_BACKGROUND_OPACITY, LAUNCHER_BORDER_WIDTH,
       border_r, border_g, border_b, LAUNCHER_BACKGROUND_OPACITY,
@@ -455,8 +666,7 @@ static void create_launcher(GtkApplication *app) {
       LAUNCHER_FONT, LAUNCHER_TEXT_SIZE, LAUNCHER_FONT, LAUNCHER_TEXT_SIZE,
       LAUNCHER_FONT, LAUNCHER_TEXT_SIZE,
       bg_r, bg_g, bg_b,
-      bg_r, bg_g, bg_b,
-      bg_r, bg_g, bg_b);
+      border_r, border_g, border_b, LAUNCHER_BACKGROUND_OPACITY);
 
   gtk_css_provider_load_from_string(css_provider, css);
   gtk_style_context_add_provider_for_display(
@@ -486,10 +696,20 @@ static void create_launcher(GtkApplication *app) {
   gtk_window_set_child(GTK_WINDOW(launcher_window), outer_box);
 
   // Connect key press handler using event controller
+  // Connect to both window and entry to catch all keys
   GtkEventController *key_controller = gtk_event_controller_key_new();
   g_signal_connect(key_controller, "key-pressed",
                    G_CALLBACK(on_key_press), launcher_window);
   gtk_widget_add_controller(launcher_window, key_controller);
+  
+  // Also connect to entry for better key handling
+  GtkEventController *entry_key_controller = gtk_event_controller_key_new();
+  g_signal_connect(entry_key_controller, "key-pressed",
+                   G_CALLBACK(on_key_press), launcher_window);
+  gtk_widget_add_controller(entry, entry_key_controller);
+  
+  // Connect to entry's activate signal - this is the primary way to handle Return key
+  g_signal_connect(entry, "activate", G_CALLBACK(on_entry_activate), NULL);
 
   // Load applications
   applications = get_applications();
