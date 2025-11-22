@@ -1,0 +1,23 @@
+#ifndef CONFIG_H
+#define CONFIG_H
+
+// Launcher window configuration (copied from bar properties)
+#define LAUNCHER_PADDING_HORIZONTAL 5
+#define LAUNCHER_PADDING_TOP 5
+#define LAUNCHER_PADDING_BOTTOM 0
+#define LAUNCHER_HEIGHT 30
+#define LAUNCHER_BORDER_RADIUS 15
+#define LAUNCHER_BORDER_WIDTH 2.0
+#define LAUNCHER_BACKGROUND_COLOR "#1D2021"
+#define LAUNCHER_BORDER_COLOR "#EBDBB2"
+#define LAUNCHER_BACKGROUND_OPACITY 1.0
+#define LAUNCHER_TEXT_SIZE 11
+#define LAUNCHER_FONT "CodeNewRoman Nerd Font"
+
+// Content spacing configuration
+#define LAUNCHER_CONTENT_PADDING_HORIZONTAL 10
+#define LAUNCHER_CONTENT_PADDING_VERTICAL 0
+#define LAUNCHER_ELEMENT_GAP 10
+
+#endif // CONFIG_H
+
