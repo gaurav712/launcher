@@ -351,6 +351,8 @@ void create_launcher(GtkApplication *app, LauncherState *state) {
   // Convert hex color to rgba for opacity support
   guint bg_r = 0, bg_g = 0, bg_b = 0;
   guint border_r = 0, border_g = 0, border_b = 0;
+  guint selected_bg_r = 0, selected_bg_g = 0, selected_bg_b = 0;
+  guint selected_text_r = 0, selected_text_g = 0, selected_text_b = 0;
   if (sscanf(LAUNCHER_BACKGROUND_COLOR, "#%02x%02x%02x", &bg_r, &bg_g, &bg_b) != 3) {
     // Fallback to default dark gray if parsing fails
     bg_r = 0x1D; bg_g = 0x20; bg_b = 0x21;
@@ -358,6 +360,14 @@ void create_launcher(GtkApplication *app, LauncherState *state) {
   if (sscanf(LAUNCHER_BORDER_COLOR, "#%02x%02x%02x", &border_r, &border_g, &border_b) != 3) {
     // Fallback to default beige if parsing fails
     border_r = 0xEB; border_g = 0xDB; border_b = 0xB2;
+  }
+  if (sscanf(LAUNCHER_SELECTED_BACKGROUND_COLOR, "#%02x%02x%02x", &selected_bg_r, &selected_bg_g, &selected_bg_b) != 3) {
+    // Fallback to default beige if parsing fails
+    selected_bg_r = 0xEB; selected_bg_g = 0xDB; selected_bg_b = 0xB2;
+  }
+  if (sscanf(LAUNCHER_SELECTED_TEXT_COLOR, "#%02x%02x%02x", &selected_text_r, &selected_text_g, &selected_text_b) != 3) {
+    // Fallback to default dark gray if parsing fails
+    selected_text_r = 0x1D; selected_text_g = 0x20; selected_text_b = 0x21;
   }
 
   gchar *css = g_strdup_printf(
@@ -406,8 +416,9 @@ void create_launcher(GtkApplication *app, LauncherState *state) {
       "  padding: 0px;"
       "}"
       ".app-item-selected {"
-      "  background-color: rgba(%u, %u, %u, 0.8);"
-      "  border: 1px solid rgba(%u, %u, %u, %.2f);"
+      "  background-color: rgb(%u, %u, %u);"
+      "  color: rgb(%u, %u, %u);"
+      "  border: none;"
       "  border-radius: 3px;"
       "  padding: 2px 4px;"
       "}",
@@ -419,8 +430,8 @@ void create_launcher(GtkApplication *app, LauncherState *state) {
       LAUNCHER_HEIGHT,
       LAUNCHER_FONT, LAUNCHER_TEXT_SIZE, LAUNCHER_FONT, LAUNCHER_TEXT_SIZE,
       LAUNCHER_FONT, LAUNCHER_TEXT_SIZE,
-      bg_r, bg_g, bg_b,
-      border_r, border_g, border_b, LAUNCHER_BACKGROUND_OPACITY);
+      selected_bg_r, selected_bg_g, selected_bg_b,
+      selected_text_r, selected_text_g, selected_text_b);
 
   gtk_css_provider_load_from_string(css_provider, css);
   gtk_style_context_add_provider_for_display(
