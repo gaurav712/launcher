@@ -201,42 +201,26 @@ static gboolean on_key_press(GtkEventControllerKey *controller,
       
     case GDK_KEY_Left:
     case GDK_KEY_KP_Left:
-      // Move selection left, or if at start, do nothing
-      if (launcher_state->selected_index > 0) {
-        launcher_state->selected_index--;
-        update_selection(launcher_state->button_list, launcher_state->selected_index);
-        scroll_to_selected(launcher_state);
-        return TRUE;
-      }
-      return FALSE;  // Let entry handle cursor movement
-      
-    case GDK_KEY_Right:
-    case GDK_KEY_KP_Right:
-      // Move selection right
-      if (launcher_state->selected_index >= 0 && launcher_state->selected_index < button_count - 1) {
-        launcher_state->selected_index++;
-        update_selection(launcher_state->button_list, launcher_state->selected_index);
-        scroll_to_selected(launcher_state);
-        return TRUE;
-      }
-      return FALSE;  // Let entry handle cursor movement
-      
-    case GDK_KEY_Up:
-    case GDK_KEY_KP_Up:
-      // Move to previous item (same as left for horizontal layout)
-      if (launcher_state->selected_index > 0) {
-        launcher_state->selected_index--;
+      if (button_count > 0) {
+        if (launcher_state->selected_index <= 0) {
+          launcher_state->selected_index = button_count - 1;
+        } else {
+          launcher_state->selected_index--;
+        }
         update_selection(launcher_state->button_list, launcher_state->selected_index);
         scroll_to_selected(launcher_state);
         return TRUE;
       }
       return FALSE;
       
-    case GDK_KEY_Down:
-    case GDK_KEY_KP_Down:
-      // Move to next item (same as right for horizontal layout)
-      if (launcher_state->selected_index >= 0 && launcher_state->selected_index < button_count - 1) {
-        launcher_state->selected_index++;
+    case GDK_KEY_Right:
+    case GDK_KEY_KP_Right:
+      if (button_count > 0) {
+        if (launcher_state->selected_index < 0) {
+          launcher_state->selected_index = 0;
+        } else if (launcher_state->selected_index < button_count - 1) {
+          launcher_state->selected_index++;
+        }
         update_selection(launcher_state->button_list, launcher_state->selected_index);
         scroll_to_selected(launcher_state);
         return TRUE;
@@ -479,7 +463,9 @@ void create_launcher(GtkApplication *app, LauncherState *state) {
   gtk_widget_add_controller(state->launcher_window, key_controller);
   
   // Also connect to entry for better key handling
+  // Use capture phase to intercept keys before entry's default handling
   GtkEventController *entry_key_controller = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(entry_key_controller, GTK_PHASE_CAPTURE);
   g_signal_connect(entry_key_controller, "key-pressed",
                    G_CALLBACK(on_key_press), state);
   gtk_widget_add_controller(state->entry, entry_key_controller);
