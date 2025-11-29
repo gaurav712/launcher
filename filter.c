@@ -1,5 +1,4 @@
 #include "filter.h"
-#include "config.h"
 #include <glib.h>
 #include <gtk/gtk.h>
 #include <string.h>
