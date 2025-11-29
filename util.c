@@ -1,4 +1,5 @@
 #include "util.h"
+#include "config.h"
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <string.h>
@@ -26,16 +27,20 @@ GList *get_binaries(void) {
   }
   
   // Limit PATH length to prevent resource exhaustion
-  if (strlen(path_env) > 32768) {
+  if (strlen(path_env) > MAX_PATH_ENV_LEN) {
     g_hash_table_unref(seen);
     return NULL;
   }
   
   char **path_dirs = g_strsplit(path_env, ":", -1);
+  if (!path_dirs) {
+    g_hash_table_unref(seen);
+    return NULL;
+  }
   
   for (int i = 0; path_dirs[i] != NULL; i++) {
     const char *dir_path = path_dirs[i];
-    if (dir_path[0] == '\0' || strlen(dir_path) > 4096) {
+    if (dir_path[0] == '\0' || strlen(dir_path) > MAX_PATH_LEN) {
       continue; // Skip empty or overly long paths
     }
     
@@ -47,7 +52,7 @@ GList *get_binaries(void) {
     const char *name;
     while ((name = g_dir_read_name(dir)) != NULL) {
       // Skip hidden files and limit name length
-      if (name[0] == '.' || strlen(name) > 256) {
+      if (name[0] == '.' || strlen(name) > MAX_FILENAME_LEN) {
         continue;
       }
       

@@ -84,13 +84,17 @@ void launch_selected_or_input(LauncherState *state) {
     if (selected_item) {
       GtkWidget *item = GTK_WIDGET(selected_item->data);
       char *exec = (char *)g_object_get_data(G_OBJECT(item), "exec");
-      if (exec && strlen(exec) > 0 && strlen(exec) < 4096) {
+      if (exec && strlen(exec) > 0 && strlen(exec) < MAX_EXEC_PATH_LEN) {
         // Exec path is trusted (from our binary list), but validate basic safety
         if (strpbrk(exec, "\n\r\t") == NULL) {
           char *argv[] = {exec, NULL};
-          g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
-          if (state->launcher_window) {
-            gtk_window_close(GTK_WINDOW(state->launcher_window));
+          GError *error = NULL;
+          if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
+            if (state->launcher_window) {
+              gtk_window_close(GTK_WINDOW(state->launcher_window));
+            }
+          } else {
+            g_error_free(error);
           }
         }
         return;
@@ -99,18 +103,22 @@ void launch_selected_or_input(LauncherState *state) {
   }
   
   // Otherwise, if input text is not empty, try to launch it as a command
-  if (input_text && strlen(input_text) > 0 && strlen(input_text) < 4096) {
+  if (input_text && strlen(input_text) > 0 && strlen(input_text) < MAX_EXEC_PATH_LEN) {
     // Block dangerous shell metacharacters that could be used for injection
     // g_spawn_async doesn't use a shell, but we validate anyway for safety
     if (strpbrk(input_text, ";&|`$(){}[]<>\"'\\\n\r\t") == NULL) {
       // Simple space-separated argument parsing (no shell interpretation)
       char **argv = g_strsplit(input_text, " ", -1);
       if (argv && argv[0] && strlen(argv[0]) > 0) {
-        g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, NULL);
-        g_strfreev(argv);
-        if (state->launcher_window) {
-          gtk_window_close(GTK_WINDOW(state->launcher_window));
+        GError *error = NULL;
+        if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH, NULL, NULL, NULL, &error)) {
+          if (state->launcher_window) {
+            gtk_window_close(GTK_WINDOW(state->launcher_window));
+          }
+        } else {
+          g_error_free(error);
         }
+        g_strfreev(argv);
       } else {
         g_strfreev(argv);
       }
@@ -144,6 +152,9 @@ static void on_window_realize(GtkWidget *widget, gpointer user_data) {
       if (monitor_obj && GDK_IS_MONITOR(monitor_obj)) {
         monitor = GDK_MONITOR(monitor_obj);
         g_object_ref(monitor);
+      }
+      if (monitor_obj) {
+        g_object_unref(monitor_obj);
       }
     }
   } else {
@@ -338,11 +349,16 @@ void create_launcher(GtkApplication *app, LauncherState *state) {
   GtkCssProvider *css_provider = gtk_css_provider_new();
 
   // Convert hex color to rgba for opacity support
-  guint bg_r, bg_g, bg_b;
-  guint border_r, border_g, border_b;
-  sscanf(LAUNCHER_BACKGROUND_COLOR, "#%02x%02x%02x", &bg_r, &bg_g, &bg_b);
-  sscanf(LAUNCHER_BORDER_COLOR, "#%02x%02x%02x", &border_r, &border_g,
-         &border_b);
+  guint bg_r = 0, bg_g = 0, bg_b = 0;
+  guint border_r = 0, border_g = 0, border_b = 0;
+  if (sscanf(LAUNCHER_BACKGROUND_COLOR, "#%02x%02x%02x", &bg_r, &bg_g, &bg_b) != 3) {
+    // Fallback to default dark gray if parsing fails
+    bg_r = 0x1D; bg_g = 0x20; bg_b = 0x21;
+  }
+  if (sscanf(LAUNCHER_BORDER_COLOR, "#%02x%02x%02x", &border_r, &border_g, &border_b) != 3) {
+    // Fallback to default beige if parsing fails
+    border_r = 0xEB; border_g = 0xDB; border_b = 0xB2;
+  }
 
   gchar *css = g_strdup_printf(
       ".transparent-window {"
