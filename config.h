@@ -2,6 +2,7 @@
 #define CONFIG_H
 
 // Launcher window configuration (copied from bar properties)
+#define LAUNCHER_WINDOW_NAME "launcher"
 #define LAUNCHER_PADDING_HORIZONTAL 5
 #define LAUNCHER_PADDING_TOP 5
 #define LAUNCHER_PADDING_BOTTOM 0

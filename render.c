@@ -300,7 +300,7 @@ static gboolean on_key_press(GtkEventControllerKey *controller,
 void create_launcher(GtkApplication *app, LauncherState *state) {
   state->launcher_window = gtk_application_window_new(app);
   gtk_layer_init_for_window(GTK_WINDOW(state->launcher_window));
-  gtk_layer_set_namespace(GTK_WINDOW(state->launcher_window), "launcher");
+  gtk_layer_set_namespace(GTK_WINDOW(state->launcher_window), LAUNCHER_WINDOW_NAME);
   // Set layer to OVERLAY (highest layer) to overlap status bar
   gtk_layer_set_layer(GTK_WINDOW(state->launcher_window), GTK_LAYER_SHELL_LAYER_OVERLAY);
 
