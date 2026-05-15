@@ -1,5 +1,7 @@
 # dmenu-launcher
 
+Vibe coded! Expect issues
+
 A minimal dmenu-like application launcher using GTK4 and gtk4-layer-shell.
 
 ## Building
