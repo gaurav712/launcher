@@ -1,4 +1,4 @@
-# dmenu-launcher
+# launcher
 
 Vibe coded! Expect issues
 
